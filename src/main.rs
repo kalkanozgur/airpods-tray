@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod battery;
+mod guard;
 mod media;
 mod protocol;
 mod state;
@@ -19,6 +20,8 @@ use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
+const TIMER_TICK: usize = 1;
+const TIMER_GUARD: usize = 2;
 const ID_EAR: usize = 1;
 const ID_EXIT: usize = 3;
 /// Look for connect/disconnect every this many one-second ticks.
@@ -31,6 +34,7 @@ struct App {
     tracker: Arc<Mutex<Tracker>>,
     watcher: Option<system::Watcher>,
     media: media::Media,
+    guard: Option<guard::Guard>,
     /// (model id, address) of the connected AirPods.
     connected: Option<(u16, u64)>,
     idle: u32,
@@ -84,6 +88,7 @@ impl App {
     /// Drops everything learned so far; the next tick rebuilds it.
     fn reset(&mut self) {
         self.watcher = None;
+        self.guard = None;
         self.tracker = Arc::default();
         self.media.reset();
     }
@@ -97,6 +102,9 @@ impl App {
             self.unpublish();
             self.reset();
             self.connected = connected;
+            self.guard = connected
+                .and_then(|c| system::name(c.1))
+                .and_then(|name| guard::Guard::new(name).ok());
         }
     }
 
@@ -139,6 +147,12 @@ impl App {
             self.refresh_device();
         }
         self.ticks = self.ticks.wrapping_add(1);
+        if self.guard.is_some() {
+            // Faster than the main tick: a second of sound on the speakers is the bug.
+            unsafe {
+                SetTimer(Some(window), TIMER_GUARD, 100, None);
+            }
+        }
 
         // Restarting a dead watcher here covers radio off/on and driver resets.
         if self.watcher.as_ref().is_some_and(|w| !w.alive()) {
@@ -231,6 +245,14 @@ fn redraw(window: HWND) {
 
 extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
+        WM_TIMER if wparam.0 == TIMER_GUARD => with_app(|a| {
+            if !a.guard.as_mut().is_some_and(guard::Guard::step) {
+                a.guard = None;
+                unsafe {
+                    let _ = KillTimer(Some(window), TIMER_GUARD);
+                }
+            }
+        }),
         WM_TIMER => {
             let mut stay = true;
             with_app(|a| stay = a.tick(window));
@@ -307,7 +329,7 @@ fn main() -> windows::core::Result<()> {
         with_app(|a| {
             a.tick(window);
         });
-        SetTimer(Some(window), 1, 1000, None);
+        SetTimer(Some(window), TIMER_TICK, 1000, None);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             DispatchMessageW(&message);

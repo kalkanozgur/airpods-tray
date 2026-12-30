@@ -85,13 +85,23 @@ pub fn paired() -> Vec<(u16, u64)> {
     found
 }
 
-pub fn is_connected(address: u64) -> bool {
+fn device_info(address: u64) -> Option<BLUETOOTH_DEVICE_INFO> {
     let mut info = BLUETOOTH_DEVICE_INFO {
         dwSize: size_of::<BLUETOOTH_DEVICE_INFO>() as u32,
         ..Default::default()
     };
     info.Address.Anonymous.ullLong = address;
-    unsafe { BluetoothGetDeviceInfo(None, &mut info) == 0 && info.fConnected.as_bool() }
+    unsafe { (BluetoothGetDeviceInfo(None, &mut info) == 0).then_some(info) }
+}
+
+pub fn is_connected(address: u64) -> bool {
+    device_info(address).is_some_and(|i| i.fConnected.as_bool())
+}
+
+pub fn name(address: u64) -> Option<String> {
+    let wide = device_info(address)?.szName;
+    let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
+    (end > 0).then(|| String::from_utf16_lossy(&wide[..end]))
 }
 
 /// A running passive scan; dropping it stops the radio work.

@@ -9,6 +9,7 @@ AirPods sol / sağ / kutu şarjını gösteren, kulaktan çıkarınca duraklatan
 - Menü: kulaktan çıkınca duraklat, çıkış.
 - Düşük olan kulaklığın yüzdesini (USB ile takılıyken kutuyu da) Windows Ayarlar > Bluetooth ekranında gösterir.
 - Yalnız AirPods bağlıyken çalışır: bağlantı gidince 15 sn sonra kapanır.
+- Bağlandıktan sonraki 15 sn içinde, Windows sesi AirPods'a verene kadar oynatmayı tutar.
 - Ayarlar `HKCU\Software\AirPodsTray` altında.
 
 ## Derleme
