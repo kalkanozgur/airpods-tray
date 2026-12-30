@@ -9,7 +9,15 @@ $dir = Join-Path $env:ProgramFiles $name
 Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
 Get-Process airpods-tray -ErrorAction SilentlyContinue | Stop-Process -Force
 Remove-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name $name -ErrorAction SilentlyContinue
-if ($Uninstall) { if (Test-Path $dir) { Remove-Item $dir -Recurse }; return }
+if ($Uninstall) {
+    # Game mode disables the Hands-Free audio device; never leave it that way.
+    Get-PnpDevice -InstanceId 'BTHHFENUM\*' -ErrorAction SilentlyContinue |
+        Where-Object Problem -eq 'CM_PROB_DISABLED' |
+        ForEach-Object { Enable-PnpDevice -InstanceId $_.InstanceId -Confirm:$false }
+    Remove-Item HKCU:\Software\AirPodsTray -ErrorAction SilentlyContinue
+    if (Test-Path $dir) { Remove-Item $dir -Recurse }
+    return
+}
 
 New-Item -ItemType Directory -Force $dir | Out-Null
 Start-Sleep 1
@@ -19,6 +27,14 @@ if (-not (Test-Path $exe)) { $exe = "$PSScriptRoot\target\release\airpods-tray.e
 Copy-Item $exe $dir -Force
 
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+$console = (Get-CimInstance Win32_ComputerSystem).UserName
+if ($console -and $console -ne $user) {
+    throw "Run this as $console. Elevating with another account would install the task for the wrong user."
+}
+# The connect trigger needs this log; it is on by default on most systems.
+if (-not (Get-WinEvent -ListLog Microsoft-Windows-Audio/Operational).IsEnabled) {
+    wevtutil set-log Microsoft-Windows-Audio/Operational /enabled:true
+}
 $connect = New-CimInstance -ClientOnly -CimClass (Get-CimClass MSFT_TaskEventTrigger root/Microsoft/Windows/TaskScheduler)
 $connect.Enabled = $true
 # Any audio device becoming active; the app quits by itself when it was not AirPods.

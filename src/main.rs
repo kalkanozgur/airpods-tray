@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod battery;
+mod diagnose;
 mod media;
 mod protocol;
 mod state;
@@ -13,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::*;
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -21,6 +22,9 @@ use windows::core::w;
 
 const ID_EAR: usize = 1;
 const ID_EXIT: usize = 3;
+const ID_GAME: usize = 4;
+/// How often to look for a plugged-in case, in ticks.
+const CASE_EVERY: u32 = 10;
 /// Look for connect/disconnect every this many one-second ticks.
 const DEVICE_EVERY: u32 = 3;
 /// Quit after this many ticks without AirPods; the logon task starts us again on connect.
@@ -34,6 +38,8 @@ struct App {
     /// Cached: enumerating them walks the registry.
     paired: Vec<(u16, u64)>,
     ear_pause: bool,
+    /// Cached Hands-Free node of the connected headset.
+    node: Option<String>,
     /// (model id, address) of the connected AirPods.
     connected: Option<(u16, u64)>,
     idle: u32,
@@ -50,7 +56,11 @@ fn line(name: &str, value: Option<(u8, bool)>) -> String {
     match value {
         Some((percent, charging)) => format!(
             "{name}: %{percent}{}",
-            if charging { " (şarjda)" } else { "" }
+            if charging {
+                system::text(" (şarjda)", " (charging)")
+            } else {
+                ""
+            }
         ),
         None => format!("{name}: —"),
     }
@@ -58,12 +68,12 @@ fn line(name: &str, value: Option<(u8, bool)>) -> String {
 
 fn lines(connected: bool, s: &Status) -> Vec<String> {
     if !connected {
-        return vec!["AirPods bağlı değil".into()];
+        return vec![system::text("AirPods bağlı değil", "AirPods not connected").into()];
     }
     vec![
-        line("Sol", s.left),
-        line("Sağ", s.right),
-        line("Kutu", s.case),
+        line(system::text("Sol", "Left"), s.left),
+        line(system::text("Sağ", "Right"), s.right),
+        line(system::text("Kutu", "Case"), s.case),
     ]
 }
 
@@ -104,38 +114,62 @@ impl App {
             self.unpublish();
             self.reset();
             self.connected = connected;
+            self.node = None;
         }
     }
 
     /// Removes the headset value; the case keeps its last known one.
     fn unpublish(&mut self) {
-        if let Some(node) = self.connected.and_then(|c| battery::headset_node(c.1))
+        if let Some(node) = &self.node
             && self.published.0.is_some()
         {
-            battery::publish(&node, None);
+            battery::publish(node, None);
         }
         self.published = (None, None);
     }
 
-    fn publish(&mut self, status: &Status) {
+    /// Finds the headset node and applies game mode to it; runs on device ticks.
+    fn adopt_node(&mut self) {
         let Some((_, address)) = self.connected else {
             return;
         };
+        if self.node.is_none() {
+            self.node = battery::headset_node(address);
+        }
+        if let Some(node) = &self.node
+            && system::game_mode()
+            && battery::hands_free_enabled(node) == Some(true)
+        {
+            battery::set_hands_free(node, false);
+        }
+    }
+
+    fn publish(&mut self, status: &Status) {
         let low = lowest(status);
         if low != self.published.0
-            && battery::headset_node(address).is_some_and(|n| battery::publish(&n, low))
+            && self
+                .node
+                .as_deref()
+                .is_some_and(|n| battery::publish(n, low))
         {
             self.published.0 = low;
         }
-        // The case node comes and goes with the USB cable, so a failed write is retried.
-        if let Some((percent, _)) = status.case
-            && Some(percent) != self.published.1
-        {
-            let written = battery::case_nodes()
-                .iter()
-                .any(|n| battery::publish(n, Some(percent)));
-            if written {
-                self.published.1 = Some(percent);
+        // Looking for the case walks the registry, and it is rarely plugged in.
+        if self.ticks % CASE_EVERY != 1 {
+            return;
+        }
+        let Some((percent, _)) = status.case else {
+            return;
+        };
+        let cases = battery::case_nodes();
+        if cases.is_empty() {
+            // Write again after the next plug-in.
+            self.published.1 = None;
+        } else if Some(percent) != self.published.1 {
+            for case in cases {
+                if battery::publish(&case, Some(percent)) {
+                    self.published.1 = Some(percent);
+                }
             }
         }
     }
@@ -144,6 +178,7 @@ impl App {
     fn tick(&mut self, window: HWND) -> bool {
         if self.ticks.is_multiple_of(DEVICE_EVERY) {
             self.refresh_device();
+            self.adopt_node();
         }
         self.ticks = self.ticks.wrapping_add(1);
 
@@ -152,7 +187,15 @@ impl App {
             self.watcher = None;
         }
         if let (None, Some((model, _))) = (&self.watcher, self.connected) {
-            self.watcher = system::Watcher::start(model, self.tracker.clone()).ok();
+            let tracker = self.tracker.clone();
+            self.watcher = system::Watcher::start(move |data, address, rssi| {
+                if let Some(adv) = protocol::parse(data)
+                    && let Ok(mut tracker) = tracker.lock()
+                {
+                    tracker.update(adv, model, address, rssi, Instant::now());
+                }
+            })
+            .ok();
         }
 
         let change = self
@@ -208,15 +251,33 @@ fn open_menu(window: HWND) {
     let mut info = Vec::new();
     with_app(|a| info = lines(a.connected.is_some(), &a.status()));
     let ear = system::ear_pause();
+    let game = system::game_mode();
     let chosen = tray::menu(
         window,
         &info,
         &[
-            (ID_EAR, "Kulaktan çıkınca duraklat", ear),
-            (ID_EXIT, "Çıkış", false),
+            (
+                ID_EAR,
+                system::text("Kulaktan çıkınca duraklat", "Pause when taken out"),
+                ear,
+            ),
+            (
+                ID_GAME,
+                system::text("Oyun modu (mikrofon kapalı)", "Game mode (microphone off)"),
+                game,
+            ),
+            (ID_EXIT, system::text("Çıkış", "Exit"), false),
         ],
     );
     match chosen {
+        ID_GAME => {
+            system::set_game_mode(!game);
+            with_app(|a| {
+                if let Some(node) = &a.node {
+                    battery::set_hands_free(node, game);
+                }
+            });
+        }
         ID_EAR => {
             system::set_ear_pause(!ear);
             with_app(|a| {
@@ -277,8 +338,42 @@ extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lparam: L
     LRESULT(0)
 }
 
+/// `--hands-free on|off`: the menu toggle for scripts. Needs elevation.
+fn hands_free(on: bool) {
+    system::set_game_mode(!on);
+    for (_, address) in system::paired() {
+        if let Some(node) = battery::headset_node(address) {
+            battery::set_hands_free(&node, on);
+        }
+    }
+}
+
 fn main() -> windows::core::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["--diagnose"] => {
+            unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+            return diagnose::run().map_err(|_| windows::core::Error::from_thread());
+        }
+        ["--hands-free", state @ ("on" | "off")] => {
+            hands_free(state == "on");
+            return Ok(());
+        }
+        _ => {}
+    }
     unsafe {
+        // Run on efficiency cores; nothing here is urgent.
+        let throttle = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        };
+        let _ = SetProcessInformation(
+            GetCurrentProcess(),
+            ProcessPowerThrottling,
+            (&raw const throttle).cast(),
+            size_of_val(&throttle) as u32,
+        );
         // Second copy: leave quietly.
         let _single = CreateMutexW(None, false, w!("Local\\AirPodsTray"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
