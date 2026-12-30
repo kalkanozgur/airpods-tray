@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use windows::Devices::Bluetooth::Advertisement::*;
 use windows::Foundation::TypedEventHandler;
-use windows::Storage::Streams::DataReader;
+use windows::Storage::Streams::{DataReader, DataWriter, IBuffer};
 use windows::Win32::Devices::Bluetooth::*;
 use windows::Win32::System::Registry::*;
 use windows::core::{PCWSTR, PWSTR, Result, w};
@@ -94,6 +94,23 @@ pub fn is_connected(address: u64) -> bool {
     unsafe { BluetoothGetDeviceInfo(None, &mut info) == 0 && info.fConnected.as_bool() }
 }
 
+/// Lets the stack drop everything but AirPods status packets before they wake us.
+fn airpods_filter() -> Result<BluetoothLEAdvertisementFilter> {
+    // Manufacturer data (AD type 0xFF): company 0x004C, type 0x07, length 25.
+    let bytes: IBuffer = {
+        let writer = DataWriter::new()?;
+        writer.WriteBytes(&[0x4C, 0x00, 0x07, 0x19])?;
+        writer.DetachBuffer()?
+    };
+    let filter = BluetoothLEAdvertisementFilter::new()?;
+    filter
+        .BytePatterns()?
+        .Append(&BluetoothLEAdvertisementBytePattern::Create(
+            0xFF, 0, &bytes,
+        )?)?;
+    Ok(filter)
+}
+
 /// A running passive scan; dropping it stops the radio work.
 pub struct Watcher(BluetoothLEAdvertisementWatcher);
 
@@ -101,6 +118,7 @@ impl Watcher {
     pub fn start(model: u16, tracker: Arc<Mutex<Tracker>>) -> Result<Self> {
         let watcher = BluetoothLEAdvertisementWatcher::new()?;
         watcher.SetScanningMode(BluetoothLEScanningMode::Passive)?;
+        watcher.SetAdvertisementFilter(&airpods_filter()?)?;
         watcher.Received(&TypedEventHandler::new(
             move |_, args: windows::core::Ref<BluetoothLEAdvertisementReceivedEventArgs>| {
                 let args = args.ok()?;

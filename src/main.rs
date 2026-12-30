@@ -31,6 +31,9 @@ struct App {
     tracker: Arc<Mutex<Tracker>>,
     watcher: Option<system::Watcher>,
     media: media::Media,
+    /// Cached: enumerating them walks the registry.
+    paired: Vec<(u16, u64)>,
+    ear_pause: bool,
     /// (model id, address) of the connected AirPods.
     connected: Option<(u16, u64)>,
     idle: u32,
@@ -89,9 +92,13 @@ impl App {
     }
 
     fn refresh_device(&mut self) {
-        let connected = system::paired()
-            .into_iter()
-            .find(|&(_, a)| system::is_connected(a));
+        let find = |list: &[(u16, u64)]| list.iter().copied().find(|d| system::is_connected(d.1));
+        let mut connected = find(&self.paired);
+        if connected.is_none() {
+            // Pairing may have changed since we last looked.
+            self.paired = system::paired();
+            connected = find(&self.paired);
+        }
         if connected != self.connected {
             // Never show one device's numbers for another.
             self.unpublish();
@@ -153,7 +160,7 @@ impl App {
             .lock()
             .ok()
             .and_then(|mut t| t.ear_change(Instant::now()));
-        if system::ear_pause() {
+        if self.ear_pause {
             let result = match change {
                 Some((before, after)) => self.media.ears_changed(before, after),
                 None => self.media.tick(),
@@ -212,7 +219,10 @@ fn open_menu(window: HWND) {
     match chosen {
         ID_EAR => {
             system::set_ear_pause(!ear);
-            with_app(|a| a.media.reset());
+            with_app(|a| {
+                a.ear_pause = !ear;
+                a.media.reset();
+            });
         }
         ID_EXIT => unsafe {
             let _ = DestroyWindow(window);
@@ -305,9 +315,11 @@ fn main() -> windows::core::Result<()> {
             let _ = ChangeWindowMessageFilterEx(window, id, MSGFLT_ALLOW, None);
         }
         with_app(|a| {
+            a.ear_pause = system::ear_pause();
             a.tick(window);
         });
-        SetTimer(Some(window), 1, 1000, None);
+        // Tolerance lets Windows batch this wakeup with others.
+        SetCoalescableTimer(Some(window), 1, 1000, None, 250);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             DispatchMessageW(&message);

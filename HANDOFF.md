@@ -14,9 +14,9 @@
 - (yok)
 
 ## Sıradaki adımlar (sırayla)
-1. Tüketim: yayın filtresi, eşleşmiş cihaz listesini saklama, daha seyrek uyanma; öncesi/sonrası ölçüm.
+1. Elle test: simge, duraklatma, uyku dönüşü, yeniden bağlanma (tüketim iyileştirmesinden sonra).
 2. Genel kullanım: diğer modeller, tüm kutu kimlikleri, TR/EN arayüz, yetkisiz kurulum seçeneği, hazır exe sürümü.
-3. Elle test: duraklatma, uyku dönüşü, yeniden başlatma sonrası.
+3. v0.1.0-dev.2 veya v0.1.0 sürümü.
 
 ## Dokunma
 - `protocol.rs` bayt düzeni gerçek paketle doğrulanmadan değiştirilmez.
