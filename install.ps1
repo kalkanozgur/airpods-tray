@@ -13,7 +13,10 @@ if ($Uninstall) { if (Test-Path $dir) { Remove-Item $dir -Recurse }; return }
 
 New-Item -ItemType Directory -Force $dir | Out-Null
 Start-Sleep 1
-Copy-Item "$PSScriptRoot\target\release\airpods-tray.exe" $dir -Force
+# Next to the script in a release zip, under target\ in a checkout.
+$exe = "$PSScriptRoot\airpods-tray.exe"
+if (-not (Test-Path $exe)) { $exe = "$PSScriptRoot\target\release\airpods-tray.exe" }
+Copy-Item $exe $dir -Force
 
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $connect = New-CimInstance -ClientOnly -CimClass (Get-CimClass MSFT_TaskEventTrigger root/Microsoft/Windows/TaskScheduler)
