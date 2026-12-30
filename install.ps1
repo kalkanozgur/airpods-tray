@@ -1,7 +1,8 @@
 #Requires -RunAsAdministrator
 # Installs the release build and a task that runs it only while AirPods are connected.
 # -Uninstall removes both.
-param([switch]$Uninstall)
+# -Resident (testing only) keeps the process waiting, so it is ready before the audio is.
+param([switch]$Uninstall, [switch]$Resident)
 $ErrorActionPreference = 'Stop'
 $name = 'AirPodsTray'
 # Program Files on purpose: the task runs elevated, so nobody but admins may replace the exe.
@@ -22,9 +23,11 @@ $connect.Enabled = $true
 $connect.Subscription = @'
 <QueryList><Query Id="0" Path="Microsoft-Windows-Audio/Operational"><Select Path="Microsoft-Windows-Audio/Operational">*[System[EventID=65]] and *[EventData[Data[@Name='NewState']='1']]</Select></Query></QueryList>
 '@
+$action = New-ScheduledTaskAction -Execute "$dir\airpods-tray.exe"
+if ($Resident) { $action.Arguments = '--resident' }
 $task = @{
     TaskName  = $name
-    Action    = New-ScheduledTaskAction -Execute "$dir\airpods-tray.exe"
+    Action    = $action
     Trigger   = $connect, (New-ScheduledTaskTrigger -AtLogOn -User $user)
     Principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
     Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -MultipleInstances IgnoreNew

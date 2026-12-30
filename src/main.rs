@@ -4,6 +4,7 @@ mod battery;
 mod guard;
 mod media;
 mod protocol;
+mod radio;
 mod state;
 mod system;
 mod tray;
@@ -38,6 +39,8 @@ struct App {
     /// (model id, address) of the connected AirPods.
     connected: Option<(u16, u64)>,
     idle: u32,
+    /// Test mode (--resident): wait for the next connection instead of quitting.
+    resident: bool,
     /// Percentages already published to Windows: headset, case.
     published: (Option<u8>, Option<u8>),
     ticks: u32,
@@ -97,6 +100,10 @@ impl App {
         let connected = system::paired()
             .into_iter()
             .find(|&(_, a)| system::is_connected(a));
+        self.connect(connected);
+    }
+
+    fn connect(&mut self, connected: Option<(u16, u64)>) {
         if connected != self.connected {
             // Never show one device's numbers for another.
             self.unpublish();
@@ -185,10 +192,33 @@ impl App {
         } else {
             self.idle + 1
         };
-        self.idle < IDLE_EXIT
+        if self.resident && self.idle >= IDLE_EXIT {
+            // Nothing to poll until the radio reports a connection.
+            unsafe {
+                let _ = KillTimer(Some(window), TIMER_TICK);
+            }
+        }
+        self.resident || self.idle < IDLE_EXIT
+    }
+
+    /// Trusts the radio event: the connected flag can lag behind it.
+    fn wake(&mut self, window: HWND, device: (u16, u64)) {
+        self.connect(Some(device));
+        self.ticks = 1;
+        self.idle = 0;
+        unsafe {
+            SetTimer(Some(window), TIMER_TICK, 1000, None);
+        }
+        self.tick(window);
     }
 
     fn render(&mut self, window: HWND) {
+        if self.resident && self.connected.is_none() {
+            // No icon while there is nothing to show.
+            tray::remove(window);
+            self.shown = None;
+            return;
+        }
         let status = self.status();
         let now = (
             badge(&status),
@@ -274,6 +304,13 @@ extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lparam: L
             a.ticks = 0;
         }),
         WM_SETTINGCHANGE | WM_DPICHANGED => redraw(window),
+        WM_DEVICECHANGE if wparam.0 as u32 == DBT_CUSTOMEVENT => {
+            if let Some(address) = radio::connected(lparam)
+                && let Some(device) = system::paired().into_iter().find(|d| d.1 == address)
+            {
+                with_app(|a| a.wake(window, device));
+            }
+        }
         WM_ENDSESSION => {
             with_app(App::unpublish);
             tray::remove(window);
@@ -326,10 +363,13 @@ fn main() -> windows::core::Result<()> {
         for id in [tray::WM_TRAY, *TASKBAR_CREATED.get().unwrap_or(&0)] {
             let _ = ChangeWindowMessageFilterEx(window, id, MSGFLT_ALLOW, None);
         }
+        SetTimer(Some(window), TIMER_TICK, 1000, None);
+        // Without the notification, resident mode would never wake: fall back to quitting.
+        let resident = std::env::args().any(|a| a == "--resident") && radio::watch(window);
         with_app(|a| {
+            a.resident = resident;
             a.tick(window);
         });
-        SetTimer(Some(window), TIMER_TICK, 1000, None);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             DispatchMessageW(&message);
