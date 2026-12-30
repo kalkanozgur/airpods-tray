@@ -11,6 +11,14 @@ AirPods sol / sağ / kutu şarjını gösteren, kulaktan çıkarınca duraklatan
 - Yalnız AirPods bağlıyken çalışır: bağlantı gidince 15 sn sonra kapanır.
 - Ayarlar `HKCU\Software\AirPodsTray` altında.
 
+| Alan | Değer |
+|---|---|
+| Durum | Prototip |
+| Modüller | software (Rust) |
+| Başlangıç | 2026-12-30 |
+
+Resmi değildir; Apple ile ilişkisi yoktur.
+
 ## Derleme
 
 ```sh
@@ -32,6 +40,18 @@ Yönetici PowerShell ile (`-Uninstall` kaldırır):
 - Şarj %10'luk adımlarla gelir (AirPods bunu yayınlar).
 - Çok yakındaki aynı model başka bir AirPods seninki sanılabilir.
 - Yalnız AirPods 3 ile denendi.
+
+## Klasör yapısı
+
+```text
+src/          Rust
+install.ps1
+docs/         requirements, rules, devlog, decisions
+```
+
+## Yapay zeka ajanı devri
+
+Durum `HANDOFF.md`, kurallar `AGENTS.md` içinde.
 
 ## Lisans
 

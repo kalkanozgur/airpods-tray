@@ -1,1 +1,10 @@
 /target
+Thumbs.db
+desktop.ini
+*.tmp
+*.bak
+.env
+.env.*
+secrets.*
+*.local.*
+_handoff_pack.md

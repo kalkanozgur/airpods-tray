@@ -1,12 +1,28 @@
-# HANDOFF — 2026-12-30
+# HANDOFF — AirPods Tray
+**Güncelleme:** 2026-12-30 · **Güncelleyen:** Claude Code
+
 ## Durum
-Kurulu: `C:\Program Files\AirPodsTray`, görev `AirPodsTray` (yükseltilmiş; ses aygıtı etkinleşince ve oturum açılışında). Pil değeri Ayarlar'a yazılıyor.
-## Açık
-- Denendi: bağlantı kesince kapanma ve yeniden açılma. Denenmedi: yükseltilmiş hâlde duraklatma ve menü, uyku dönüşü, yeniden başlatma sonrası.
-- AirPodsDesktop kaldırıldı (geri dönüşüm kutusu). Takınca hoparlörden müzik başlaması onsuz tekrar denenecek.
-## Sıradaki
-1. Elle test.
-2. Simge istenmezse ayarla kapatma.
-3. Uzak depo istenirse CI.
+Çalışıyor ve kurulu (görev modu: yalnız AirPods bağlıyken). Public depo, CI var.
+
+## Açık sorun / blokaj
+- Bağlantının ilk ~8 sn'sinde play'e basılırsa ses hoparlörden gelir (kullanıcı kararı: düzeltilmeyecek; kod `git log` "resident test mode" içinde).
+
+## Açık sorular
+- (yok)
+
+## Yapılacaklar
+- (yok)
+
+## Sıradaki adımlar (sırayla)
+1. Tüketim: yayın filtresi, eşleşmiş cihaz listesini saklama, daha seyrek uyanma; öncesi/sonrası ölçüm.
+2. Genel kullanım: diğer modeller, tüm kutu kimlikleri, TR/EN arayüz, yetkisiz kurulum seçeneği, hazır exe sürümü.
+3. Elle test: duraklatma, uyku dönüşü, yeniden başlatma sonrası.
+
 ## Dokunma
 - `protocol.rs` bayt düzeni gerçek paketle doğrulanmadan değiştirilmez.
+
+## Kritik dosyalar
+- `AGENTS.md`, `docs/requirements.md`
+
+## Doğrulama
+- `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && cargo build --release`

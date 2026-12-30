@@ -11,6 +11,14 @@ Small Windows tray app showing AirPods left / right / case battery, with pause o
 - Runs only while AirPods are connected: it quits 15 s after they go.
 - Settings live in `HKCU\Software\AirPodsTray`.
 
+| Field | Value |
+|---|---|
+| Status | Prototype |
+| Modules | software (Rust) |
+| Started | 2026-12-30 |
+
+Unofficial; not affiliated with Apple.
+
 ## Build
 
 ```sh
@@ -32,6 +40,18 @@ From an elevated PowerShell (`-Uninstall` removes it):
 - Battery comes in 10% steps (that is all AirPods broadcast).
 - Another pair of the same model very close by can be mistaken for yours.
 - Tested on AirPods 3 only.
+
+## Folder structure
+
+```text
+src/          Rust
+install.ps1
+docs/         requirements, rules, devlog, decisions
+```
+
+## AI agent handoff
+
+State is in `HANDOFF.md`, rules in `AGENTS.md`.
 
 ## License
 
