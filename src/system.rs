@@ -10,7 +10,7 @@ use windows::Win32::Devices::Bluetooth::*;
 use windows::Win32::System::Registry::*;
 use windows::core::{PCWSTR, PWSTR, Result, w};
 
-fn subkeys(path: &str) -> Vec<String> {
+pub fn subkeys(path: &str) -> Vec<String> {
     let path = wide(path);
     let mut key = HKEY::default();
     let mut names = Vec::new();
@@ -146,43 +146,7 @@ impl Drop for Watcher {
     }
 }
 
-const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
 const SETTINGS: PCWSTR = w!(r"Software\AirPodsTray");
-const NAME: PCWSTR = w!("AirPodsTray");
-
-pub fn autostart() -> bool {
-    unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            RUN,
-            NAME,
-            RRF_RT_REG_SZ,
-            None,
-            None,
-            None,
-        )
-        .is_ok()
-    }
-}
-
-pub fn set_autostart(on: bool) {
-    unsafe {
-        if !on {
-            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME);
-        } else if let Ok(exe) = std::env::current_exe() {
-            let value = wide(&format!("\"{}\"", exe.display()));
-            let bytes = (value.len() * 2) as u32;
-            let _ = RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                RUN,
-                NAME,
-                REG_SZ.0,
-                Some(value.as_ptr().cast()),
-                bytes,
-            );
-        }
-    }
-}
 
 /// Ear detection is on unless the user turned it off.
 pub fn ear_pause() -> bool {

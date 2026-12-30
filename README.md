@@ -6,7 +6,9 @@ Small Windows tray app showing AirPods left / right / case battery, with pause o
 
 - Icon: lowest pod percentage (`—` when unknown). Hover or click for left, right and case.
 - Scans only while paired AirPods are connected.
-- Menu: pause when a pod leaves the ear, start with Windows, exit.
+- Menu: pause when a pod leaves the ear, exit.
+- Shows the lowest pod percentage (and the case while plugged in over USB) in Windows Settings > Bluetooth.
+- Runs only while AirPods are connected: it quits 15 s after they go.
 - Settings live in `HKCU\Software\AirPodsTray`.
 
 ## Build
@@ -15,6 +17,14 @@ Small Windows tray app showing AirPods left / right / case battery, with pause o
 cargo test
 cargo build --release   # target/release/airpods-tray.exe
 cargo test live_scan -- --ignored --nocapture   # needs connected AirPods
+```
+
+## Install
+
+From an elevated PowerShell (`-Uninstall` removes it):
+
+```powershell
+.\install.ps1
 ```
 
 ## Limits

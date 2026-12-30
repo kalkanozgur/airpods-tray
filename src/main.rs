@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod battery;
 mod media;
 mod protocol;
 mod state;
@@ -19,18 +20,22 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
 const ID_EAR: usize = 1;
-const ID_AUTOSTART: usize = 2;
 const ID_EXIT: usize = 3;
 /// Look for connect/disconnect every this many one-second ticks.
 const DEVICE_EVERY: u32 = 3;
+/// Quit after this many ticks without AirPods; the logon task starts us again on connect.
+const IDLE_EXIT: u32 = 15;
 
 #[derive(Default)]
 struct App {
     tracker: Arc<Mutex<Tracker>>,
     watcher: Option<system::Watcher>,
     media: media::Media,
-    /// Model id of the connected AirPods.
-    connected: Option<u16>,
+    /// (model id, address) of the connected AirPods.
+    connected: Option<(u16, u64)>,
+    idle: u32,
+    /// Percentages already published to Windows: headset, case.
+    published: (Option<u8>, Option<u8>),
     ticks: u32,
     shown: Option<(String, String)>,
 }
@@ -59,10 +64,13 @@ fn lines(connected: bool, s: &Status) -> Vec<String> {
     ]
 }
 
+fn lowest(s: &Status) -> Option<u8> {
+    [s.left, s.right].into_iter().flatten().map(|p| p.0).min()
+}
+
 /// Lowest pod percentage, or a dash.
 fn badge(s: &Status) -> String {
-    let low = [s.left, s.right].into_iter().flatten().map(|p| p.0).min();
-    low.map_or_else(|| "—".into(), |p| p.to_string())
+    lowest(s).map_or_else(|| "—".into(), |p| p.to_string())
 }
 
 impl App {
@@ -83,16 +91,50 @@ impl App {
     fn refresh_device(&mut self) {
         let connected = system::paired()
             .into_iter()
-            .find(|&(_, a)| system::is_connected(a))
-            .map(|d| d.0);
+            .find(|&(_, a)| system::is_connected(a));
         if connected != self.connected {
             // Never show one device's numbers for another.
+            self.unpublish();
             self.reset();
             self.connected = connected;
         }
     }
 
-    fn tick(&mut self, window: HWND) {
+    /// Removes the headset value; the case keeps its last known one.
+    fn unpublish(&mut self) {
+        if let Some(node) = self.connected.and_then(|c| battery::headset_node(c.1))
+            && self.published.0.is_some()
+        {
+            battery::publish(&node, None);
+        }
+        self.published = (None, None);
+    }
+
+    fn publish(&mut self, status: &Status) {
+        let Some((_, address)) = self.connected else {
+            return;
+        };
+        let low = lowest(status);
+        if low != self.published.0
+            && battery::headset_node(address).is_some_and(|n| battery::publish(&n, low))
+        {
+            self.published.0 = low;
+        }
+        // The case node comes and goes with the USB cable, so a failed write is retried.
+        if let Some((percent, _)) = status.case
+            && Some(percent) != self.published.1
+        {
+            let written = battery::case_nodes()
+                .iter()
+                .any(|n| battery::publish(n, Some(percent)));
+            if written {
+                self.published.1 = Some(percent);
+            }
+        }
+    }
+
+    /// False when there has been nothing to do for long enough to quit.
+    fn tick(&mut self, window: HWND) -> bool {
         if self.ticks.is_multiple_of(DEVICE_EVERY) {
             self.refresh_device();
         }
@@ -102,7 +144,7 @@ impl App {
         if self.watcher.as_ref().is_some_and(|w| !w.alive()) {
             self.watcher = None;
         }
-        if let (None, Some(model)) = (&self.watcher, self.connected) {
+        if let (None, Some((model, _))) = (&self.watcher, self.connected) {
             self.watcher = system::Watcher::start(model, self.tracker.clone()).ok();
         }
 
@@ -121,7 +163,15 @@ impl App {
                 self.media.reset();
             }
         }
+        let status = self.status();
+        self.publish(&status);
         self.render(window);
+        self.idle = if self.connected.is_some() {
+            0
+        } else {
+            self.idle + 1
+        };
+        self.idle < IDLE_EXIT
     }
 
     fn render(&mut self, window: HWND) {
@@ -150,13 +200,12 @@ fn with_app(f: impl FnOnce(&mut App)) {
 fn open_menu(window: HWND) {
     let mut info = Vec::new();
     with_app(|a| info = lines(a.connected.is_some(), &a.status()));
-    let (ear, auto) = (system::ear_pause(), system::autostart());
+    let ear = system::ear_pause();
     let chosen = tray::menu(
         window,
         &info,
         &[
             (ID_EAR, "Kulaktan çıkınca duraklat", ear),
-            (ID_AUTOSTART, "Windows ile başlat", auto),
             (ID_EXIT, "Çıkış", false),
         ],
     );
@@ -165,7 +214,6 @@ fn open_menu(window: HWND) {
             system::set_ear_pause(!ear);
             with_app(|a| a.media.reset());
         }
-        ID_AUTOSTART => system::set_autostart(!auto),
         ID_EXIT => unsafe {
             let _ = DestroyWindow(window);
         },
@@ -183,7 +231,16 @@ fn redraw(window: HWND) {
 
 extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
-        WM_TIMER => with_app(|a| a.tick(window)),
+        WM_TIMER => {
+            let mut stay = true;
+            with_app(|a| stay = a.tick(window));
+            if !stay {
+                // Outside the borrow: WM_DESTROY needs the app again.
+                unsafe {
+                    let _ = DestroyWindow(window);
+                }
+            }
+        }
         tray::WM_TRAY => {
             if matches!(lparam.0 as u32, WM_LBUTTONUP | WM_RBUTTONUP) {
                 open_menu(window);
@@ -195,8 +252,12 @@ extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lparam: L
             a.ticks = 0;
         }),
         WM_SETTINGCHANGE | WM_DPICHANGED => redraw(window),
-        WM_ENDSESSION => tray::remove(window),
+        WM_ENDSESSION => {
+            with_app(App::unpublish);
+            tray::remove(window);
+        }
         WM_DESTROY => {
+            with_app(App::unpublish);
             tray::remove(window);
             unsafe { PostQuitMessage(0) };
         }
@@ -239,7 +300,13 @@ fn main() -> windows::core::Result<()> {
             Some(instance),
             None,
         )?;
-        with_app(|a| a.tick(window));
+        // We run elevated; let the unelevated Explorer reach the icon.
+        for id in [tray::WM_TRAY, *TASKBAR_CREATED.get().unwrap_or(&0)] {
+            let _ = ChangeWindowMessageFilterEx(window, id, MSGFLT_ALLOW, None);
+        }
+        with_app(|a| {
+            a.tick(window);
+        });
         SetTimer(Some(window), 1, 1000, None);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {

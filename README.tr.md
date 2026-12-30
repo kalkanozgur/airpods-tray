@@ -6,7 +6,9 @@ AirPods sol / sağ / kutu şarjını gösteren, kulaktan çıkarınca duraklatan
 
 - Simge: kulaklıklardan düşük olanın yüzdesi (bilinmiyorsa `—`). Sol, sağ, kutu için üzerine gel veya tıkla.
 - Yalnız eşleşmiş AirPods bağlıyken tarar.
-- Menü: kulaktan çıkınca duraklat, Windows ile başlat, çıkış.
+- Menü: kulaktan çıkınca duraklat, çıkış.
+- Düşük olan kulaklığın yüzdesini (USB ile takılıyken kutuyu da) Windows Ayarlar > Bluetooth ekranında gösterir.
+- Yalnız AirPods bağlıyken çalışır: bağlantı gidince 15 sn sonra kapanır.
 - Ayarlar `HKCU\Software\AirPodsTray` altında.
 
 ## Derleme
@@ -15,6 +17,14 @@ AirPods sol / sağ / kutu şarjını gösteren, kulaktan çıkarınca duraklatan
 cargo test
 cargo build --release   # target/release/airpods-tray.exe
 cargo test live_scan -- --ignored --nocapture   # bağlı AirPods ister
+```
+
+## Kurulum
+
+Yönetici PowerShell ile (`-Uninstall` kaldırır):
+
+```powershell
+.\install.ps1
 ```
 
 ## Sınırlar
