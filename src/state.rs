@@ -8,7 +8,10 @@ const CASE_TTL: Duration = Duration::from_secs(600);
 /// A different sender may take over after this much silence from the current one.
 const SOURCE_TTL: Duration = Duration::from_secs(10);
 const EAR_DEBOUNCE: Duration = Duration::from_millis(800);
+/// A new sender may take over only from this close...
 const MIN_RSSI: i16 = -75;
+/// ...but the first one may be weaker: desktop PCs often hear their own pods faintly.
+const ACQUIRE_RSSI: i16 = -85;
 
 #[derive(Default)]
 pub struct Tracker {
@@ -43,7 +46,7 @@ impl Tracker {
                 }
             }
             Some((a, ..)) if a == address => {}
-            _ if rssi < MIN_RSSI => return false,
+            _ if rssi < ACQUIRE_RSSI => return false,
             _ => {}
         }
         self.source = Some((address, rssi, now));
@@ -62,15 +65,14 @@ impl Tracker {
         true
     }
 
+    /// At least one pod must be comparable and none may contradict.
     fn agrees(&self, adv: &Adv) -> bool {
-        let close = |old: &Option<(Pod, Instant)>, new: Pod| match (
-            old.and_then(|o| o.0.battery),
-            new.battery,
-        ) {
-            (Some(a), Some(b)) => a.abs_diff(b) <= 20,
-            _ => true,
-        };
-        close(&self.left, adv.left) && close(&self.right, adv.right)
+        let pairs = [(self.left, adv.left), (self.right, adv.right)];
+        let mut compared = pairs
+            .iter()
+            .filter_map(|(old, new)| Some(old.and_then(|o| o.0.battery)?.abs_diff(new.battery?)))
+            .peekable();
+        compared.peek().is_some() && compared.all(|diff| diff <= 20)
     }
 
     pub fn status(&self, now: Instant) -> Status {

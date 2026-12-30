@@ -6,7 +6,8 @@ Small Windows tray app showing AirPods left / right / case battery, with pause o
 
 - Icon: lowest pod percentage (`—` when unknown). Hover or click for left, right and case.
 - Scans only while paired AirPods are connected.
-- Menu: pause when a pod leaves the ear, exit.
+- Menu: pause when a pod leaves the ear, game mode (turns the headset microphone off so games cannot drop sound quality), exit. Turkish on Turkish Windows, English otherwise.
+- `airpods-tray.exe --diagnose` writes a report to attach to an issue.
 - Shows the lowest pod percentage (and the case while plugged in over USB) in Windows Settings > Bluetooth.
 - Runs only while AirPods are connected: it quits 15 s after they go.
 - Settings live in `HKCU\Software\AirPodsTray`.

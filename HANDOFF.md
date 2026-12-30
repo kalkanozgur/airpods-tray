@@ -14,7 +14,7 @@
 - (yok)
 
 ## Sıradaki adımlar (sırayla)
-1. Elle test: simge, duraklatma, uyku dönüşü, yeniden bağlanma (tüketim iyileştirmesinden sonra).
+1. Elle test: oyunda oyun modu, simge, duraklatma, uyku dönüşü, yeniden bağlanma.
 2. Genel kullanım: diğer modeller, tüm kutu kimlikleri, TR/EN arayüz, yetkisiz kurulum seçeneği, hazır exe sürümü.
 3. v0.1.0-dev.2 veya v0.1.0 sürümü.
 
