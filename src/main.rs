@@ -1,10 +1,8 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod battery;
-mod guard;
 mod media;
 mod protocol;
-mod radio;
 mod state;
 mod system;
 mod tray;
@@ -21,8 +19,6 @@ use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
-const TIMER_TICK: usize = 1;
-const TIMER_GUARD: usize = 2;
 const ID_EAR: usize = 1;
 const ID_EXIT: usize = 3;
 /// Look for connect/disconnect every this many one-second ticks.
@@ -35,12 +31,9 @@ struct App {
     tracker: Arc<Mutex<Tracker>>,
     watcher: Option<system::Watcher>,
     media: media::Media,
-    guard: Option<guard::Guard>,
     /// (model id, address) of the connected AirPods.
     connected: Option<(u16, u64)>,
     idle: u32,
-    /// Test mode (--resident): wait for the next connection instead of quitting.
-    resident: bool,
     /// Percentages already published to Windows: headset, case.
     published: (Option<u8>, Option<u8>),
     ticks: u32,
@@ -91,7 +84,6 @@ impl App {
     /// Drops everything learned so far; the next tick rebuilds it.
     fn reset(&mut self) {
         self.watcher = None;
-        self.guard = None;
         self.tracker = Arc::default();
         self.media.reset();
     }
@@ -100,18 +92,11 @@ impl App {
         let connected = system::paired()
             .into_iter()
             .find(|&(_, a)| system::is_connected(a));
-        self.connect(connected);
-    }
-
-    fn connect(&mut self, connected: Option<(u16, u64)>) {
         if connected != self.connected {
             // Never show one device's numbers for another.
             self.unpublish();
             self.reset();
             self.connected = connected;
-            self.guard = connected
-                .and_then(|c| system::name(c.1))
-                .and_then(|name| guard::Guard::new(name).ok());
         }
     }
 
@@ -154,12 +139,6 @@ impl App {
             self.refresh_device();
         }
         self.ticks = self.ticks.wrapping_add(1);
-        if self.guard.is_some() {
-            // Faster than the main tick: a second of sound on the speakers is the bug.
-            unsafe {
-                SetTimer(Some(window), TIMER_GUARD, 100, None);
-            }
-        }
 
         // Restarting a dead watcher here covers radio off/on and driver resets.
         if self.watcher.as_ref().is_some_and(|w| !w.alive()) {
@@ -192,33 +171,10 @@ impl App {
         } else {
             self.idle + 1
         };
-        if self.resident && self.idle >= IDLE_EXIT {
-            // Nothing to poll until the radio reports a connection.
-            unsafe {
-                let _ = KillTimer(Some(window), TIMER_TICK);
-            }
-        }
-        self.resident || self.idle < IDLE_EXIT
-    }
-
-    /// Trusts the radio event: the connected flag can lag behind it.
-    fn wake(&mut self, window: HWND, device: (u16, u64)) {
-        self.connect(Some(device));
-        self.ticks = 1;
-        self.idle = 0;
-        unsafe {
-            SetTimer(Some(window), TIMER_TICK, 1000, None);
-        }
-        self.tick(window);
+        self.idle < IDLE_EXIT
     }
 
     fn render(&mut self, window: HWND) {
-        if self.resident && self.connected.is_none() {
-            // No icon while there is nothing to show.
-            tray::remove(window);
-            self.shown = None;
-            return;
-        }
         let status = self.status();
         let now = (
             badge(&status),
@@ -275,14 +231,6 @@ fn redraw(window: HWND) {
 
 extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
-        WM_TIMER if wparam.0 == TIMER_GUARD => with_app(|a| {
-            if !a.guard.as_mut().is_some_and(guard::Guard::step) {
-                a.guard = None;
-                unsafe {
-                    let _ = KillTimer(Some(window), TIMER_GUARD);
-                }
-            }
-        }),
         WM_TIMER => {
             let mut stay = true;
             with_app(|a| stay = a.tick(window));
@@ -304,13 +252,6 @@ extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lparam: L
             a.ticks = 0;
         }),
         WM_SETTINGCHANGE | WM_DPICHANGED => redraw(window),
-        WM_DEVICECHANGE if wparam.0 as u32 == DBT_CUSTOMEVENT => {
-            if let Some(address) = radio::connected(lparam)
-                && let Some(device) = system::paired().into_iter().find(|d| d.1 == address)
-            {
-                with_app(|a| a.wake(window, device));
-            }
-        }
         WM_ENDSESSION => {
             with_app(App::unpublish);
             tray::remove(window);
@@ -363,13 +304,10 @@ fn main() -> windows::core::Result<()> {
         for id in [tray::WM_TRAY, *TASKBAR_CREATED.get().unwrap_or(&0)] {
             let _ = ChangeWindowMessageFilterEx(window, id, MSGFLT_ALLOW, None);
         }
-        SetTimer(Some(window), TIMER_TICK, 1000, None);
-        // Without the notification, resident mode would never wake: fall back to quitting.
-        let resident = std::env::args().any(|a| a == "--resident") && radio::watch(window);
         with_app(|a| {
-            a.resident = resident;
             a.tick(window);
         });
+        SetTimer(Some(window), 1, 1000, None);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             DispatchMessageW(&message);

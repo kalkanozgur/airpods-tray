@@ -9,7 +9,6 @@ Small Windows tray app showing AirPods left / right / case battery, with pause o
 - Menu: pause when a pod leaves the ear, exit.
 - Shows the lowest pod percentage (and the case while plugged in over USB) in Windows Settings > Bluetooth.
 - Runs only while AirPods are connected: it quits 15 s after they go.
-- For 15 s after connecting, holds playback until Windows outputs to the AirPods.
 - Settings live in `HKCU\Software\AirPodsTray`.
 
 ## Build
