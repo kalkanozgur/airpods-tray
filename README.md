@@ -1,0 +1,28 @@
+# AirPods Tray
+
+Small Windows tray app showing AirPods left / right / case battery, with pause on ear removal. Rust, single dependency (`windows`).
+
+[Türkçe](README.tr.md)
+
+- Icon: lowest pod percentage (`—` when unknown). Hover or click for left, right and case.
+- Scans only while paired AirPods are connected.
+- Menu: pause when a pod leaves the ear, start with Windows, exit.
+- Settings live in `HKCU\Software\AirPodsTray`.
+
+## Build
+
+```sh
+cargo test
+cargo build --release   # target/release/airpods-tray.exe
+cargo test live_scan -- --ignored --nocapture   # needs connected AirPods
+```
+
+## Limits
+
+- Battery comes in 10% steps (that is all AirPods broadcast).
+- Another pair of the same model very close by can be mistaken for yours.
+- Tested on AirPods 3 only.
+
+## License
+
+GPL-3.0. The advertisement layout follows [AirPodsDesktop](https://github.com/SpriteOvO/AirPodsDesktop) (GPL-3.0).
